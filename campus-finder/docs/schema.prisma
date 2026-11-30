@@ -1,0 +1,262 @@
+// =============================================================
+// Campus Finder — Prisma Schema (PostgreSQL)
+// Convenção: models/campos em camelCase no código,
+// tabelas/colunas em snake_case no banco (@map / @@map).
+// =============================================================
+
+// Prisma 7: a URL de conexão fica em prisma.config.ts (DATABASE_URL)
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [pg_trgm] // busca parcial rápida por nome/local (ILIKE)
+}
+
+// -------------------------------------------------------------
+// ENUMS
+// -------------------------------------------------------------
+
+enum Perfil {
+  ALUNO
+  FUNCIONARIO
+  ADMIN
+}
+
+enum CategoriaObjeto {
+  ELETRONICOS
+  DOCUMENTOS
+  CARTEIRAS_E_BOLSAS
+  VESTUARIO
+  ACESSORIOS
+  CHAVES
+  MATERIAL_ESCOLAR
+  GARRAFAS_E_UTENSILIOS
+  OUTROS
+}
+
+enum StatusObjetoEncontrado {
+  DISPONIVEL      // no catálogo, sem vínculo
+  EM_VERIFICACAO  // correspondência confirmada, aguardando retirada (reservado)
+  DEVOLVIDO       // retirada registrada
+}
+
+enum StatusChamado {
+  ABERTO
+  EM_ATENDIMENTO
+  AGUARDANDO_RETIRADA
+  FINALIZADO
+  INCOMPATIVEL
+}
+
+enum ResultadoVerificacao {
+  COMPATIVEL
+  INCOMPATIVEL
+}
+
+// -------------------------------------------------------------
+// USUÁRIOS
+// -------------------------------------------------------------
+
+model Usuario {
+  id                 String   @id @default(uuid()) @db.Uuid
+  nome               String   @db.VarChar(150)
+  emailInstitucional String   @unique @map("email_institucional") @db.VarChar(255)
+  senhaHash          String   @map("senha_hash") @db.VarChar(255) // bcrypt
+  matriculaOuSiape   String   @unique @map("matricula_ou_siape") @db.VarChar(30)
+  perfil             Perfil   @default(ALUNO)
+  ativo              Boolean  @default(true)
+  criadoEm           DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
+  atualizadoEm       DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  // Aluno
+  objetosPerdidos    ObjetoPerdido[]
+  chamados           Chamado[]            @relation("ChamadoAluno")
+  // Funcionário
+  objetosCadastrados ObjetoEncontrado[]   @relation("ObjetoCadastradoPor")
+  retiradasEntregues Retirada[]           @relation("RetiradaEntreguePor")
+  verificacoes       VerificacaoPropriedade[]
+  // Ambos
+  mensagens          MensagemChamado[]
+  notificacoes       Notificacao[]
+
+  @@index([perfil, ativo])
+  @@map("usuarios")
+}
+
+// -------------------------------------------------------------
+// OBJETOS PERDIDOS (registrados pelo aluno)
+// -------------------------------------------------------------
+
+model ObjetoPerdido {
+  id                  String          @id @default(uuid()) @db.Uuid
+  alunoId             String          @map("aluno_id") @db.Uuid
+  nome                String          @db.VarChar(120)
+  categoria           CategoriaObjeto
+  descricaoDetalhada  String          @map("descricao_detalhada") @db.Text
+  localPerda          String          @map("local_perda") @db.VarChar(150)
+  dataAproximadaPerda DateTime        @map("data_aproximada_perda") @db.Date
+  criadoEm            DateTime        @default(now()) @map("criado_em") @db.Timestamptz(3)
+
+  aluno   Usuario  @relation(fields: [alunoId], references: [id], onDelete: Restrict)
+  chamado Chamado? // 1 objeto perdido -> no máximo 1 chamado
+
+  @@index([alunoId])
+  @@map("objetos_perdidos")
+}
+
+// -------------------------------------------------------------
+// OBJETOS ENCONTRADOS (catálogo interno — só FUNCIONARIO/ADMIN)
+// -------------------------------------------------------------
+
+model ObjetoEncontrado {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  funcionarioCadastroId String                 @map("funcionario_cadastro_id") @db.Uuid
+  nome                  String                 @db.VarChar(120)
+  categoria             CategoriaObjeto
+  descricaoDetalhada    String                 @map("descricao_detalhada") @db.Text
+  localEncontrado       String                 @map("local_encontrado") @db.VarChar(150)
+  dataRecebimento       DateTime               @map("data_recebimento") @db.Date
+  status                StatusObjetoEncontrado @default(DISPONIVEL)
+  criadoEm              DateTime               @default(now()) @map("criado_em") @db.Timestamptz(3)
+  atualizadoEm          DateTime               @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  funcionarioCadastro Usuario                  @relation("ObjetoCadastradoPor", fields: [funcionarioCadastroId], references: [id], onDelete: Restrict)
+  chamadosVinculados  Chamado[]
+  verificacoes        VerificacaoPropriedade[]
+  retirada            Retirada?
+
+  // Filtros combináveis do RF06
+  @@index([categoria])
+  @@index([status])
+  @@index([dataRecebimento])
+  @@index([nome(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([localEncontrado(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("objetos_encontrados")
+}
+
+// -------------------------------------------------------------
+// CHAMADOS
+// -------------------------------------------------------------
+
+model Chamado {
+  id                          String        @id @default(uuid()) @db.Uuid
+  protocolo                   String        @unique @db.VarChar(20) // CF-2026-0001
+  alunoId                     String        @map("aluno_id") @db.Uuid
+  objetoPerdidoId             String        @unique @map("objeto_perdido_id") @db.Uuid
+  objetoEncontradoVinculadoId String?       @map("objeto_encontrado_vinculado_id") @db.Uuid
+  status                      StatusChamado @default(ABERTO)
+  criadoEm                    DateTime      @default(now()) @map("criado_em") @db.Timestamptz(3)
+  atualizadoEm                DateTime      @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  aluno                     Usuario           @relation("ChamadoAluno", fields: [alunoId], references: [id], onDelete: Restrict)
+  objetoPerdido             ObjetoPerdido     @relation(fields: [objetoPerdidoId], references: [id], onDelete: Restrict)
+  objetoEncontradoVinculado ObjetoEncontrado? @relation(fields: [objetoEncontradoVinculadoId], references: [id], onDelete: Restrict)
+
+  mensagens    MensagemChamado[]
+  verificacoes VerificacaoPropriedade[]
+  retirada     Retirada?
+  notificacoes Notificacao[]
+
+  @@index([alunoId, criadoEm(sort: Desc)]) // "Meus Chamados"
+  @@index([status, criadoEm(sort: Desc)])  // fila da secretaria
+  @@index([objetoEncontradoVinculadoId])
+  @@map("chamados")
+}
+
+// Contador por ano para gerar protocolos sequenciais sem colisão.
+// Uso (dentro de transação):
+//   INSERT INTO sequencias_protocolo (ano, ultimo_numero) VALUES (2026, 1)
+//   ON CONFLICT (ano) DO UPDATE SET ultimo_numero = sequencias_protocolo.ultimo_numero + 1
+//   RETURNING ultimo_numero;
+model SequenciaProtocolo {
+  ano          Int @id
+  ultimoNumero Int @default(0) @map("ultimo_numero")
+
+  @@map("sequencias_protocolo")
+}
+
+// -------------------------------------------------------------
+// MENSAGENS DO CHAMADO
+// -------------------------------------------------------------
+
+model MensagemChamado {
+  id        String   @id @default(uuid()) @db.Uuid
+  chamadoId String   @map("chamado_id") @db.Uuid
+  autorId   String   @map("autor_id") @db.Uuid
+  mensagem  String   @db.Text
+  criadoEm  DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
+
+  chamado Chamado @relation(fields: [chamadoId], references: [id], onDelete: Cascade)
+  autor   Usuario @relation(fields: [autorId], references: [id], onDelete: Restrict)
+
+  @@index([chamadoId, criadoEm])
+  @@map("mensagens_chamado")
+}
+
+// -------------------------------------------------------------
+// VERIFICAÇÃO DE PROPRIEDADE (auditoria do RF09)
+// Registra cada comparação feita pelo funcionário — inclusive
+// incompatibilidades — e impede revincular um item já rejeitado.
+// -------------------------------------------------------------
+
+model VerificacaoPropriedade {
+  id                 String               @id @default(uuid()) @db.Uuid
+  chamadoId          String               @map("chamado_id") @db.Uuid
+  objetoEncontradoId String               @map("objeto_encontrado_id") @db.Uuid
+  funcionarioId      String               @map("funcionario_id") @db.Uuid
+  resultado          ResultadoVerificacao
+  observacao         String?              @db.Text
+  criadoEm           DateTime             @default(now()) @map("criado_em") @db.Timestamptz(3)
+
+  chamado          Chamado          @relation(fields: [chamadoId], references: [id], onDelete: Cascade)
+  objetoEncontrado ObjetoEncontrado @relation(fields: [objetoEncontradoId], references: [id], onDelete: Restrict)
+  funcionario      Usuario          @relation(fields: [funcionarioId], references: [id], onDelete: Restrict)
+
+  @@unique([chamadoId, objetoEncontradoId]) // 1 veredito por par
+  @@map("verificacoes_propriedade")
+}
+
+// -------------------------------------------------------------
+// RETIRADAS (recibo de entrega — gravado em transação atômica)
+// -------------------------------------------------------------
+
+model Retirada {
+  id                             String   @id @default(uuid()) @db.Uuid
+  objetoEncontradoId             String   @unique @map("objeto_encontrado_id") @db.Uuid
+  chamadoId                      String   @unique @map("chamado_id") @db.Uuid
+  funcionarioEntregaId           String   @map("funcionario_entrega_id") @db.Uuid
+  nomeRecebedor                  String   @map("nome_recebedor") @db.VarChar(150)
+  documentoOuMatriculaRecebedor  String   @map("documento_ou_matricula_recebedor") @db.VarChar(30)
+  dataHoraEntrega                DateTime @default(now()) @map("data_hora_entrega") @db.Timestamptz(3)
+
+  objetoEncontrado   ObjetoEncontrado @relation(fields: [objetoEncontradoId], references: [id], onDelete: Restrict)
+  chamado            Chamado          @relation(fields: [chamadoId], references: [id], onDelete: Restrict)
+  funcionarioEntrega Usuario          @relation("RetiradaEntreguePor", fields: [funcionarioEntregaId], references: [id], onDelete: Restrict)
+
+  @@index([dataHoraEntrega(sort: Desc)]) // relatório RF12
+  @@map("retiradas")
+}
+
+// -------------------------------------------------------------
+// NOTIFICAÇÕES
+// -------------------------------------------------------------
+
+model Notificacao {
+  id        String   @id @default(uuid()) @db.Uuid
+  usuarioId String   @map("usuario_id") @db.Uuid
+  chamadoId String   @map("chamado_id") @db.Uuid
+  titulo    String   @db.VarChar(120)
+  mensagem  String   @db.Text
+  lida      Boolean  @default(false)
+  criadoEm  DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  chamado Chamado @relation(fields: [chamadoId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId, lida, criadoEm(sort: Desc)]) // contador do sino
+  @@map("notificacoes")
+}

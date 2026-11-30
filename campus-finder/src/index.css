@@ -1,0 +1,50 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/plus-jakarta-sans';
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, monospace;
+
+  --color-brand-50: #effcf9;
+  --color-brand-100: #c9f6ec;
+  --color-brand-200: #94ecda;
+  --color-brand-300: #57dbc4;
+  --color-brand-400: #27c1aa;
+  --color-brand-500: #0ea591;
+  --color-brand-600: #088476;
+  --color-brand-700: #0b6a60;
+  --color-brand-800: #0e554e;
+  --color-brand-900: #104641;
+  --color-brand-950: #022927;
+
+  --animate-entrar: entrar 0.22s ease-out;
+  --animate-subir: subir 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes entrar {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes subir {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+input[type='date']::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
